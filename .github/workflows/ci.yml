@@ -40,7 +40,7 @@ jobs:
           import pandas as pd
           d = pd.read_csv("outputs/2023-06-10/dispatch_list.csv")
           print(d.head())
-          open("line.txt", "w").write(f"{d.station_id[0]} {d.product_id[0]}")
+          open("line.txt", "w").write(f"{d.station_id[0]} {d.product_id[0]}\n")
           EOF
           read st pid < line.txt
           dispo explain --date 2023-06-10 --station "$st" --product "$pid"
