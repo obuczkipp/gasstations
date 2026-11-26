@@ -1,0 +1,102 @@
+# Dispo agent configuration. Every number that drives a decision lives here.
+
+data:
+  sales: data/raw/Coffee_Shop_Sales.csv        # 149k real transactions, 3 NYC shops, Jan-Jun 2023
+  stations: data/raw/stations.csv              # Tankerkoenig master data, German fuel stations
+  products: data/raw/products.csv              # coffee-bean catalogue with unit price and profit
+
+network:
+  city: Berlin
+  seed: 42
+  # Each station inherits the demand pattern of one real shop ("archetype"),
+  # chosen by its distance to the city centre.
+  centre: [52.5200, 13.4050]                   # Berlin Mitte
+  archetype_rings_km:                          # distance band -> archetype shop
+    - [0, 6, "Lower Manhattan"]                # inner city: commuter / office traffic
+    - [6, 12, "Hell's Kitchen"]                # dense mixed urban
+    - [12, 99, "Astoria"]                      # outer districts: residential
+  base_scale: 0.30           # a fuel-station shop sells ~30% of a city coffee shop
+  brand_factor:              # larger networks have bigger shops and more traffic
+    ARAL: 1.25
+    Shell: 1.20
+    ESSO: 1.10
+    TotalEnergies: 1.10
+    default: 0.90
+  size_sigma: 0.35           # log-normal spread of station size around the base scale
+  daily_noise_cv: 0.15       # station-specific day-to-day demand noise
+  nb_dispersion: 8.0         # negative-binomial size parameter (lower = more overdispersed)
+
+calendar:
+  history_end: "2023-05-31"  # demand up to here is "history" for the agent
+  sim_start: "2023-06-01"    # the agent then runs live, day by day
+  sim_end: "2023-06-30"
+
+categories:                  # category-level business parameters
+  # shelf_life_days: unsold units older than this are written off
+  # margin: gross margin as share of unit price
+  # volume: handling units per sales unit (truck capacity is in handling units)
+  Coffee:             {shelf_life_days: 10,  margin: 0.70, volume: 0.10}
+  Tea:                {shelf_life_days: 30,  margin: 0.75, volume: 0.05}
+  Drinking Chocolate: {shelf_life_days: 10,  margin: 0.65, volume: 0.10}
+  Bakery:             {shelf_life_days: 2,   margin: 0.55, volume: 1.00}
+  Flavours:           {shelf_life_days: 60,  margin: 0.80, volume: 0.02}
+  Coffee beans:       {shelf_life_days: 180, margin: null, volume: 1.00}   # null = derive from products.csv
+  Loose Tea:          {shelf_life_days: 180, margin: 0.45, volume: 0.50}
+  Branded:            {shelf_life_days: 365, margin: 0.40, volume: 1.00}
+  Packaged Chocolate: {shelf_life_days: 180, margin: 0.40, volume: 0.50}
+
+forecast:
+  methods: [seasonal_naive, moving_average, trend_ma, weekday_ewma]
+  ma_window: 28
+  ewma_alpha_grid: [0.05, 0.10, 0.20, 0.30]
+  weekday_index_weeks: 8     # weeks used to estimate the weekday profile
+  backtest_weeks: 4          # last 4 weeks of history held out for model selection
+
+inventory:
+  lead_time_days: 1          # ordered today, on the shelf tomorrow morning
+  review_period_days: 1      # the agent plans every day
+  service_level:             # target cycle service level by ABC class
+    A: 0.98
+    B: 0.95
+    C: 0.90
+  # Perishables (shelf life <= perishable_max_shelf_life days) get their own service level.
+  # The single-period newsvendor critical ratio margin/price (55% for bakery) is too low,
+  # because leftovers get a second selling day. The value below is the net-margin optimum
+  # found by `dispo tune` (simulation sweep 55%..95%). Use "newsvendor" for the textbook ratio.
+  perishable_max_shelf_life: 2
+  perishable_service_level: 0.85
+  abc_cutoffs: [0.80, 0.95]  # cumulative revenue share
+  xyz_cutoffs: [0.5, 1.0]    # coefficient of variation of daily demand
+
+constraints:
+  truck_capacity_factor: 1.30   # per-station truck slot = 130% of its mean daily handling units (May)
+  supply_ratio: 0.95            # shortage scenario: warehouse supplies 95% of expected network demand per SKU
+  min_line_units: 1             # do not ship lines below this size
+
+topsis:
+  criteria:
+    # name: [weight, direction]   direction: benefit (higher = ship first) | cost
+    stockout_risk:    [0.30, benefit]
+    days_of_cover:    [0.15, cost]
+    margin_at_risk:   [0.30, benefit]
+    spoilage_risk:    [0.15, cost]
+    abc_importance:   [0.10, benefit]
+  sensitivity_draws: 500
+  sensitivity_perturbation: 0.20   # +/-20% random change of each weight
+
+agent:
+  escalation:
+    max_line_multiple: 3.0      # a line above 3x the station-SKU forecast needs approval
+    unserved_a_risk: 0.50       # A-item lines with stockout risk >50% left unserved -> alert
+    sku_shortage_share: 0.25    # SKU where >25% of need cannot be supplied -> alert buyer
+    bias_alert: 0.15            # rolling 7-day forecast bias beyond +/-15% ...
+    bias_z: 2.0                 # ... and statistically significant (|tracking signal| > 2) -> alert planner
+  llm:
+    model: claude-sonnet-5-5
+    max_tokens: 1500
+    max_tool_rounds: 8
+
+paths:
+  outputs: outputs
+  reports: reports
+  figures: reports/figures
